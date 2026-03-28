@@ -1,0 +1,31 @@
+#!/bin/bash
+# Clank Email Sender
+# Usage: clank-send --to EMAIL --subject SUBJECT --body "Text" [--html]
+
+FROM="astro-kai@agentmail.to"
+TO=""
+SUBJECT=""
+BODY=""
+USE_HTML=false
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --to) TO="$2"; shift 2 ;;
+        --subject) SUBJECT="$2"; shift 2 ;;
+        --body) BODY="$2"; shift 2 ;;
+        --html) USE_HTML=true; shift ;;
+        *) shift ;;
+    esac
+done
+
+if [[ -z "$TO" || -z "$SUBJECT" || -z "$BODY" ]]; then
+    echo "Usage: clank-send --to EMAIL --subject SUBJECT --body TEXT [--html]"
+    exit 1
+fi
+
+if [[ "$USE_HTML" == true ]]; then
+    HTML_BODY=$(echo "$BODY" | sed 's/$/<br>/')
+    agentmail message send --from "$FROM" --to "$TO" --subject "$SUBJECT" --html "$HTML_BODY" --json
+else
+    agentmail message send --from "$FROM" --to "$TO" --subject "$SUBJECT" --text "$BODY" --json
+fi
