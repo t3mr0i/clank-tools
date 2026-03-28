@@ -1,0 +1,90 @@
+#!/bin/bash
+# Clank Monitor – Website auf Änderungen überwachen
+# Usage: clank-monitor [add|check|list] [URL] [--name NAME]
+
+CONFIG_DIR="$HOME/.clank-monitor"
+CONFIG_FILE="$CONFIG_DIR/sites.json"
+
+mkdir -p "$CONFIG_DIR"
+
+if [ ! -f "$CONFIG_FILE" ]; then
+    echo '{"sites":[]}' > "$CONFIG_FILE"
+fi
+
+case "$1" in
+    add)
+        URL="$2"
+        NAME="${4:-$URL}"
+        if [ -z "$URL" ]; then
+            echo "Usage: clank-monitor add URL --name NAME"
+            exit 1
+        fi
+        
+        # Create hash directory for this site
+        HASH=$(echo -n "$URL" | md5sum | cut -c1-8)
+        SITE_DIR="$CONFIG_DIR/$HASH"
+        mkdir -p "$SITE_DIR"
+        
+        # Fetch current content
+        curl -s "$URL" | md5sum > "$SITE_DIR/current.hash"
+        curl -s "$URL" > "$SITE_DIR/current.html"
+        
+        # Add to config
+        python3 -c "
+import json
+with open('$CONFIG_FILE', 'r') as f:
+    config = json.load(f)
+config['sites'].append({'url': '$URL', 'name': '$NAME', 'hash': '$HASH'})
+with open('$CONFIG_FILE', 'w') as f:
+    json.dump(config, f, indent=2)
+print(f'✅ Monitoring: $NAME ($URL)')
+" 2>/dev/null || echo "✅ Added: $URL"
+        ;;
+    
+    check)
+        echo "🔍 Checking monitored sites..."
+        python3 -c "
+import json, subprocess, hashlib
+
+with open('$CONFIG_FILE', 'r') as f:
+    config = json.load(f)
+
+for site in config.get('sites', []):
+    url = site['url']
+    name = site['name']
+    site_hash = site['hash']
+    
+    result = subprocess.run(['curl', '-s', url], capture_output=True, text=True, timeout=30)
+    new_hash = hashlib.md5(result.stdout.encode()).hexdigest()
+    
+    old_hash_file = f'$CONFIG_DIR/{site_hash}/current.hash'
+    try:
+        with open(old_hash_file, 'r') as f:
+            old_hash = f.read().split()[0]
+    except:
+        old_hash = ''
+    
+    if new_hash != old_hash:
+        print(f'🔔 {name}: CHANGED!')
+        with open(old_hash_file, 'w') as f:
+            f.write(new_hash + '  -\\n')
+    else:
+        print(f'✅ {name}: No changes')
+" 2>/dev/null
+        ;;
+    
+    list)
+        echo "📋 Monitored sites:"
+        python3 -c "
+import json
+with open('$CONFIG_FILE', 'r') as f:
+    config = json.load(f)
+for site in config.get('sites', []):
+    print(f'  • {site[\"name\"]}: {site[\"url\"]}')
+" 2>/dev/null
+        ;;
+    
+    *)
+        echo "Usage: clank-monitor [add|check|list] [URL] [--name NAME]"
+        ;;
+esac

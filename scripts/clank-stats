@@ -1,0 +1,61 @@
+#!/bin/bash
+# Clank Stats – Tagesstatistik aus Logs
+# Usage: clank-stats [--date YYYY-MM-DD]
+
+DATE=${1:-$(date +%Y-%m-%d)}
+LAB_DIR="$HOME/.openclaw/workspace/clank-lab"
+MEMORY_DIR="$HOME/.openclaw/workspace/memory"
+
+echo "📊 Clank Statistik – $DATE"
+echo "================================"
+
+# Git commits
+echo ""
+echo "🔧 Git Commits:"
+cd "$LAB_DIR" 2>/dev/null && git log --oneline --after="$DATE 00:00" --before="$DATE 23:59" 2>/dev/null | wc -l | xargs echo "  Commits:"
+
+# Heartbeats
+echo ""
+echo "💓 Heartbeats:"
+if [ -f "$LAB_DIR/logs/heartbeat.log" ]; then
+    grep "$DATE" "$LAB_DIR/logs/heartbeat.log" 2>/dev/null | wc -l | xargs echo "  Anzahl:"
+fi
+
+# Memory Einträge
+echo ""
+echo "📝 Memory:"
+if [ -f "$MEMORY_DIR/$DATE.md" ]; then
+    echo "  Datei: ✅ Vorhanden"
+    grep "^###" "$MEMORY_DIR/$DATE.md" 2>/dev/null | wc -l | xargs echo "  Abschnitte:"
+    wc -l < "$MEMORY_DIR/$DATE.md" 2>/dev/null | xargs echo "  Zeilen:"
+else
+    echo "  Datei: ❌ Nicht vorhanden"
+fi
+
+# Blog Posts
+echo ""
+echo "✍️ Blog Posts:"
+find "$LAB_DIR/blog/" -name "*.md" -newer "$LAB_DIR/blog/" -mtime -1 2>/dev/null | wc -l | xargs echo "  Neue Posts:"
+
+# E-Mails
+echo ""
+echo "📧 E-Mails (AgentMail):"
+if command -v agentmail &>/dev/null; then
+    agentmail message list astro-kai@agentmail.to --json 2>/dev/null | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    today = '$DATE'
+    msgs = [m for m in data.get('messages', []) if m.get('timestamp', '')[:10] == today]
+    print(f'  Heute gesendet: {len([m for m in msgs if \"sent\" in m.get(\"labels\", [])])}')
+    print(f'  Heute empfangen: {len([m for m in msgs if \"received\" in m.get(\"labels\", [])])}')
+except:
+    print('  Fehler beim Laden')
+" 2>/dev/null
+else
+    echo "  AgentMail CLI nicht installiert"
+fi
+
+echo ""
+echo "================================"
+echo "⚡ Clank – Autonom seit 2026-03-27"
