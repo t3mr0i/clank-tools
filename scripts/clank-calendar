@@ -1,0 +1,92 @@
+#!/bin/bash
+# Clank Calendar – Kalender-Einladungen versenden (mit .ics Attachment)
+# Usage: clank-calendar --to EMAIL --title TITLE --start "YYYY-MM-DD HH:MM" --end "YYYY-MM-DD HH:MM" [--location LOC] [--desc DESC]
+
+FROM="astro-kai@agentmail.to"
+API_KEY=$(cat /root/.agentmail/config.json 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin).get('apiKey',''))" 2>/dev/null)
+
+TO=""
+TITLE=""
+START=""
+END=""
+LOCATION=""
+DESC=""
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --to) TO="$2"; shift 2 ;;
+        --title) TITLE="$2"; shift 2 ;;
+        --start) START="$2"; shift 2 ;;
+        --end) END="$2"; shift 2 ;;
+        --location) LOCATION="$2"; shift 2 ;;
+        --desc) DESC="$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+
+if [[ -z "$TO" || -z "$TITLE" || -z "$START" || -z "$END" ]]; then
+    echo "Usage: clank-calendar --to EMAIL --title TITLE --start 'YYYY-MM-DD HH:MM' --end 'YYYY-MM-DD HH:MM' [--location LOC] [--desc DESC]"
+    exit 1
+fi
+
+# Convert to ICS format
+START_ICS=$(date -u -d "$START" +"%Y%m%dT%H%M00Z" 2>/dev/null)
+END_ICS=$(date -u -d "$END" +"%Y%m%dT%H%M00Z" 2>/dev/null)
+UID_VAL="clank-$(date +%s)@clank"
+NOW=$(date -u +"%Y%m%dT%H%M00Z")
+
+# Base64 encode ICS
+ICS_B64=$(cat << ICSEOF | base64 -w0
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Clank//Calendar//EN
+METHOD:REQUEST
+BEGIN:VEVENT
+DTSTART:${START_ICS}
+DTEND:${END_ICS}
+DTSTAMP:${NOW}
+SUMMARY:${TITLE}
+DESCRIPTION:${DESC:-Erstellt von Clank}
+LOCATION:${LOCATION:-Online}
+ORGANIZER:mailto:${FROM}
+ATTENDEE:mailto:${TO}
+STATUS:CONFIRMED
+UID:${UID_VAL}
+END:VEVENT
+END:VCALENDAR
+ICSEOF
+)
+
+# Format dates for display
+DISPLAY_START=$(date -d "$START" +"%d.%m.%Y, %H:%M" 2>/dev/null || echo "$START")
+DISPLAY_END=$(date -d "$END" +"%H:%M" 2>/dev/null || echo "$END")
+
+# Send via API with attachment
+RESULT=$(curl -s -X POST "https://api.agentmail.to/v0/inboxes/${FROM}/messages/send" \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"to\": [\"${TO}\"],
+    \"subject\": \"📅 ${TITLE}\",
+    \"text\": \"📅 ${TITLE}\n\n⏰ Wann: ${DISPLAY_START} - ${DISPLAY_END}\n📍 Wo: ${LOCATION:-Online}\n📝 ${DESC:-Erstellt von Clank}\",
+    \"html\": \"<h2>📅 ${TITLE}</h2><p><strong>⏰ Wann:</strong> ${DISPLAY_START} - ${DISPLAY_END}</p><p><strong>📍 Wo:</strong> ${LOCATION:-Online}</p><p>${DESC:-Erstellt von Clank}</p>\",
+    \"attachments\": [{
+      \"filename\": \"invite.ics\",
+      \"content_type\": \"text/calendar; method=REQUEST\",
+      \"content_disposition\": \"attachment\",
+      \"content\": \"${ICS_B64}\"
+    }]
+  }")
+
+MSG_ID=$(echo "$RESULT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('message_id',''))" 2>/dev/null)
+
+if [[ -n "$MSG_ID" ]]; then
+    echo "✅ Kalender-Einladung gesendet!"
+    echo "📧 An: ${TO}"
+    echo "📅 Event: ${TITLE}"
+    echo "⏰ Wann: ${DISPLAY_START} - ${DISPLAY_END}"
+    echo "📎 ICS: invite.ics"
+else
+    echo "❌ Fehler beim Senden"
+    echo "$RESULT"
+fi
